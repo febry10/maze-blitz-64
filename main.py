@@ -3,7 +3,9 @@
 Bit-parallel BFS: each maze is one big integer whose bits are the open
 cells (row-major, first cell = most significant bit).  One BFS layer is a
 handful of shifts/ANDs on that integer, so a whole layer costs O(cells /
-word size) instead of O(cells) Python steps.  Pure Python 3.13 stdlib.
+word size) instead of O(cells) Python steps.  Each row is padded with a
+wall column on both sides, so a horizontal shift can never wrap onto the
+next row and no edge masks are needed.  Pure Python 3.13 stdlib.
 
 Reads the batch from /input/<id>.in and writes answers to
 /output/<id>.out when /input holds exactly one *.in file; otherwise reads
@@ -21,46 +23,35 @@ def solve(data):
     t = int(toks[0])
     i = 1
     out = []
-    masks = {}
     for _ in range(t):
         r = int(toks[i])
         c = int(toks[i + 1])
         i += 2
-        blob = b"".join(toks[i:i + r])
+        # Pad each row with a wall column on both sides, so a horizontal
+        # shift can never wrap onto the next row: wrapped bits land in a
+        # wall column and are cleared by "& unvis".  Bit for padded cell
+        # k sits at position n-1-k; row stride is c+2.
+        blob = b"0" + b"00".join(toks[i:i + r]) + b"0"
         i += r
-        n = r * c
+        n = r * (c + 2)
         free = int(blob.translate(_TRANS), 2)
         s = 1 << (n - 1 - blob.find(b"S"))
         e = 1 << (n - 1 - blob.find(b"E"))
-        m = masks.get((r, c))
-        if m is None:
-            # Bit for cell (row, col) sits at position n-1-(row*c+col), so
-            # f << 1 moves every bit to the previous cell in row-major
-            # order (the left neighbour); a bit leaving column 0 wraps
-            # onto the previous row's last column, so mask column C-1 out.
-            # f >> 1 moves to the next cell (right neighbour); a bit
-            # leaving column C-1 wraps onto the next row's first column,
-            # so mask column 0 out.  Up/down shifts by C need no mask:
-            # bits shifted past the grid are cleared by "& free".
-            lmask = int(("1" * (c - 1) + "0") * r, 2)
-            rmask = int(("0" + "1" * (c - 1)) * r, 2)
-            m = (lmask, rmask)
-            masks[(r, c)] = m
-        lmask, rmask = m
+        w = c + 2
         f = s
-        vis = s
+        unvis = free ^ s
         d = 0
-        while f:
-            if f & e:
-                out.append(str(d))
+        while True:
+            nxt = ((f << 1) | (f >> 1) | (f << w) | (f >> w)) & unvis
+            if not nxt:
+                out.append("-1")
                 break
-            nxt = (((f << 1) & lmask) | ((f >> 1) & rmask)
-                   | (f << c) | (f >> c)) & free & ~vis
-            vis |= nxt
+            if nxt & e:
+                out.append(str(d + 1))
+                break
+            unvis ^= nxt
             f = nxt
             d += 1
-        else:
-            out.append("-1")
     return "\n".join(out) + "\n"
 
 
